@@ -1,0 +1,1418 @@
+{
+  "name": "Market Movers",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Market Movers\nAwareness feed for the **S&P 500, Nasdaq-100 and FTSE 100**. Every 30 min on weekdays: shares up or down 5%+ and market-moving news (Google News, SEC 8-K filings, optional Finnhub) go to a local Ollama model, which writes one line and rates the impact. Big moves and high-impact news go to Telegram straight away; medium-impact news goes in the evening digest.\n\n**Setup**\n1. Create the data tables **market_movers_alerts** and **market_movers_seen** (columns in the README) and pick them in the data table nodes.\n2. Add Telegram and Ollama credentials; set the model in **Ollama model**.\n3. Edit **Settings** (chat id, thresholds, SEC contact email) and the chat id in **Tell me it failed**.\n4. Optional: enable Finnhub / Trading 212 nodes and add their keys.",
+        "height": 340,
+        "width": 760,
+        "color": 4
+      },
+      "name": "Setup notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -520
+      ],
+      "id": "dd611f47-3c63-4ffe-8678-528dabfbbee6"
+    },
+    {
+      "id": "4aa24e2c-397a-4d0b-90ae-394ece0ccc41",
+      "name": "Every 30 min, weekdays 07:00-21:30",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0,30 7-21 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "bfeba7fb-9f11-4445-b9d1-1f5993337f5f",
+      "name": "Settings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "jsCode": "// ===== SETTINGS: edit these =====\nreturn [{ json: {\n  // Companies covered: members of these indexes only (TradingView index lists, kept up to date by TradingView)\n  INDEXES: [\n    { name: 'S&P 500',    market: 'america', set: 'SYML:SP;SPX' },\n    { name: 'Nasdaq-100', market: 'america', set: 'SYML:NASDAQ;NDX' },\n    { name: 'FTSE 100',   market: 'uk',      set: 'SYML:TVC;UKX' }\n  ],\n  MOVE_PCT: 5,              // alert straight away when a share is up or down this much on the day\n  MAJOR_MOVE_PCT: 10,       // shown as a major move\n  FURTHER_MOVE_PCT: 3,      // re-alert the same day only after moving this much further\n  NEWS_HOURS: 24,           // ignore headlines older than this\n  MAX_COMPANIES_PER_RUN: 25,// most companies sent to the AI model per run (biggest moves first)\n  MAX_PER_MESSAGE: 15,      // stocks per Telegram message; the rest become \"+N more\"\n  TELEGRAM_CHAT_ID: 'YOUR_TELEGRAM_CHAT_ID',\n  // The SEC asks automated clients to identify themselves: put a contact email here\n  SEC_CONTACT: 'you@example.com',\n  // Optional: show whether each stock is tradable in your Trading 212 account. Needs a read-only API key with the\n  // Metadata scope: enable the \"Get T212 instruments\" node and give it a Basic Auth credential (key:secret).\n  T212_ENABLED: false,\n  SEND_ON_MANUAL_RUN: false // editor/test runs don't send or log unless this is true\n} }];\n"
+      }
+    },
+    {
+      "id": "d5fcd522-17f1-468d-87c0-3331a7698270",
+      "name": "Evening digest 21:40",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        224
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 40 21 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "2a93c1fa-3c9d-46b0-8787-73fddd5003f0",
+      "name": "Digest run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-digest",
+              "leftValue": "={{ $('Evening digest 21:40').isExecuted }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "72a0d818-bd06-43f8-9acb-4559b5604f60",
+      "name": "Today's digest items",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        -128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_alerts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "alert_date",
+              "condition": "eq",
+              "keyValue": "={{ $now.setZone('Europe/London').toISODate() }}"
+            },
+            {
+              "keyName": "delivered",
+              "condition": "eq",
+              "keyValue": "digest_pending"
+            }
+          ]
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "2289ff24-7aa5-40ac-a8f3-36db420cdcc6",
+      "name": "Build digest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        -128
+      ],
+      "parameters": {
+        "jsCode": "// Evening digest: today's medium-impact news that wasn't urgent enough to send straight away\nconst S = $('Settings').first().json;\nconst today = $now.setZone('Europe/London').toISODate();\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst arrow = d => d === 'up' ? ' ↑' : d === 'down' ? ' ↓' : '';\nconst isa = t => t === 'off' ? '' : t === 'yes' ? '✅' : t === 'no' ? '❌' : '❔';\n\nconst rows = $input.all().map(i => i.json).filter(r => r.id && r.alert_date === today && r.delivered === 'digest_pending');\nif (!rows.length) return [];\nconst lines = rows.map(r => '📰 <b>' + esc(r.ticker) + '</b>' + arrow(r.direction) + ' — ' + esc(r.why) + ' ' + isa(r.t212_tradable));\nlet text = '<b>Market news digest · ' + $now.setZone('Europe/London').toFormat('ccc d LLL') + '</b>\\n<i>Worth knowing, not urgent. ↑↓ = likely effect' + (S.T212_ENABLED ? ' · ✅ on Trading 212' : '') + '</i>\\n\\n' + lines.join('\\n\\n');\nif (text.length > 4000) text = text.slice(0, 3950).replace(/\\n[^\\n]*$/, '') + '\\n\\n+ more in the log.';\nreturn [{ json: {\n  chatId: S.TELEGRAM_CHAT_ID, text, ids: rows.map(r => r.id),\n  live: $execution.mode === 'production' || S.SEND_ON_MANUAL_RUN === true\n} }];\n"
+      }
+    },
+    {
+      "id": "0b89a30f-638a-46d9-9ba5-3df06bfd3daf",
+      "name": "Scheduled digest?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        -128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-live-digest",
+              "leftValue": "={{ $json.live }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "352201f5-eac0-4fb1-987d-fbb0d5847a87",
+      "name": "Send digest",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1344,
+        -128
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "webhookId": "1151f2be-ac09-4db9-b506-454c06a68c02",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "id": "44d54303-b217-4e0a-a2b6-d1fd505f7721",
+      "name": "Load universe",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "jsCode": "// Every company in the chosen indexes with today's price move (TradingView screener: unofficial public\n// endpoint, no key). Companies in several indexes appear once; dual share classes (GOOG/GOOGL) count once.\nconst S = $('Settings').first().json;\nconst sleep = ms => new Promise(r => setTimeout(r, ms));\nconst COLS = ['name', 'description', 'exchange', 'country', 'isin', 'currency', 'close', 'change', 'market_cap_basic', 'current_session'];\n\nconst scan = async idx => {\n  let last;\n  for (let attempt = 1; attempt <= 3; attempt++) {\n    try {\n      const r = await this.helpers.httpRequest({\n        method: 'POST', url: 'https://scanner.tradingview.com/' + idx.market + '/scan', json: true, timeout: 60000,\n        headers: { 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json' },\n        body: { symbols: { symbolset: [idx.set] }, columns: COLS, range: [0, 1000], price_conversion: { to_currency: 'usd' } }\n      });\n      if (!r || !Array.isArray(r.data) || !r.data.length) throw new Error('empty list, the index name may have changed');\n      return r.data;\n    } catch (e) { last = e; if (attempt < 3) await sleep(attempt * 10000); }\n  }\n  throw new Error('TradingView ' + idx.name + ' failed 3 times: ' + (last && last.message));\n};\n\nconst bySymbol = new Map();\nfor (const idx of S.INDEXES) {\n  for (const row of await scan(idx)) {\n    const d = Object.fromEntries(COLS.map((c, i) => [c, row.d[i]]));\n    if (typeof d.change !== 'number' || typeof d.close !== 'number') continue;\n    const prev = bySymbol.get(row.s);\n    if (prev) { if (!prev.indexes.includes(idx.name)) prev.indexes.push(idx.name); continue; }\n    bySymbol.set(row.s, {\n      symbol: row.s, ticker: d.name, name: d.description, exchange: d.exchange, country: d.country,\n      isin: d.isin || '', currency: d.currency, price: d.close, move_pct: Math.round(d.change * 100) / 100,\n      market_cap_usd_bn: Math.round((d.market_cap_basic || 0) / 1e8) / 10, session: d.current_session || '', indexes: [idx.name]\n    });\n  }\n}\n\n// One line per company: \"Alphabet Inc. Class A\" / \"Class C\" -> keep the bigger listing\nconst stem = n => String(n).replace(/\\s*\\(.*?\\)\\s*/g, ' ').replace(/\\s+class [a-z]\\b.*$/i, '').replace(/\\s+(ordinary|common) shares?.*$/i, '').trim().toLowerCase();\nconst byCompany = new Map();\nfor (const c of bySymbol.values()) {\n  const k = stem(c.name);\n  const prev = byCompany.get(k);\n  if (!prev || c.market_cap_usd_bn > prev.market_cap_usd_bn) byCompany.set(k, c);\n}\nreturn [{ json: { universe: [...byCompany.values()] } }];\n"
+      }
+    },
+    {
+      "id": "bd076b4b-edbd-4e71-8698-5338a924658e",
+      "name": "Load recent alerts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        192
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_alerts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "alerted_at",
+              "condition": "gte",
+              "keyValue": "={{ $now.minus({ days: 10 }).toISO() }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "60735f64-1083-4937-b645-6354f4845480",
+      "name": "Load seen headlines",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_seen"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "seen_at",
+              "condition": "gte",
+              "keyValue": "={{ $now.minus({ days: 3 }).toISO() }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "43099b28-4f04-4963-b5e9-807c9e01b3fa",
+      "name": "Finnhub market news",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://finnhub.io/api/v1/news",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "category",
+              "value": "general"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpQueryAuth": {
+          "id": "",
+          "name": "Finnhub API"
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "34533116-a269-4296-b99c-13ae60e6f584",
+      "name": "Get T212 instruments",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1568,
+        192
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "https://live.trading212.com/api/v0/equity/metadata/instruments",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          }
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "",
+          "name": "Trading 212 ISA (read-only)"
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "9c21be3d-9eaf-4588-8099-b4dac2469b92",
+      "name": "Pick what to check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        192
+      ],
+      "parameters": {
+        "jsCode": "// Decides which companies the AI model looks at this run, and gathers their headlines:\n//   moves: index companies up or down MOVE_PCT+ today that haven't been alerted at this level yet\n//   news:  index companies named in fresh market-moving headlines (Google News, Finnhub, SEC 8-K filings)\nconst S = $('Settings').first().json;\nconst universe = $('Load universe').first().json.universe;\nconst sleep = ms => new Promise(r => setTimeout(r, ms));\nconst now = DateTime.now().setZone('Europe/London');\nconst today = now.toISODate();\nconst cutoff = Date.now() - S.NEWS_HOURS * 3600e3;\nconst UA = { 'User-Agent': 'Mozilla/5.0' };\nconst SEC_UA = { 'User-Agent': 'MarketMovers-n8n/1.0 (' + S.SEC_CONTACT + ')' }; // SEC asks for an identifying agent\nconst decode = s => String(s || '').replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '\"').replace(/&#39;|&#x27;/g, \"'\").replace(/&amp;/g, '&').trim();\nconst keyOf = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 80);\nconst escRe = s => s.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');\n\n// ---------- history: earlier alerts (for repeat rules) and headlines already assessed ----------\nconst lastAlert = {};\nconst alertedToday = new Set();\nfor (const r of $('Load recent alerts').all().map(i => i.json)) {\n  if (!r.symbol) continue;\n  if (r.alert_date === today) alertedToday.add(r.symbol);\n  if (r.kind !== 'news' && (!lastAlert[r.symbol] || String(r.alerted_at) > String(lastAlert[r.symbol].alerted_at))) lastAlert[r.symbol] = r;\n}\nconst seen = new Set($('Load seen headlines').all().map(i => i.json.key).filter(Boolean));\n\n// ---------- 1. big moves ----------\nconst movers = [];\nfor (const c of universe) {\n  if (Math.abs(c.move_pct) < S.MOVE_PCT) continue;\n  // Before a market opens TradingView still shows the previous day's move, already covered by the run after\n  // that market closed (US 21:00, UK 16:30). Only count moves while trading or just after the close.\n  if (c.session === 'pre_market' || c.session === 'out_of_session') continue;\n  const prev = lastAlert[c.symbol];\n  if (prev) {\n    const prevPrice = Number(prev.price_at_alert);\n    if (prevPrice && Math.abs(c.price - prevPrice) <= prevPrice * 0.01) continue; // same session as last alert\n    if (prev.alert_date === today) {\n      const prevMove = Number(prev.move_pct);\n      if (Math.sign(prevMove) === Math.sign(c.move_pct) && Math.abs(c.move_pct) < Math.abs(prevMove) + S.FURTHER_MOVE_PCT) continue;\n      c.further_from = prevMove;\n    }\n  }\n  movers.push(c);\n}\n\n// ---------- 2. fresh headlines ----------\nconst headlines = [];   // { title, source, time, url, tickers? }\nconst errors = [];\nconst googleNews = async query => {\n  const url = 'https://news.google.com/rss/search?q=' + encodeURIComponent(query) + '&hl=en-GB&gl=GB&ceid=GB:en';\n  const xml = String(await this.helpers.httpRequest({ url, headers: UA, json: false, timeout: 20000 }));\n  return [...xml.matchAll(/<item>([\\s\\S]*?)<\\/item>/g)].map(m => {\n    const tag = t => decode((m[1].match(new RegExp('<' + t + '[^>]*>([\\\\s\\\\S]*?)</' + t + '>')) || ['', ''])[1]);\n    const source = tag('source');\n    return { title: tag('title').replace(new RegExp('\\\\s+-\\\\s+' + escRe(source) + '$'), ''), source, time: Date.parse(tag('pubDate')) || 0, url: tag('link') };\n  });\n};\nconst MARKET_QUERIES = [\n  '(shares OR stock) (surge OR soar OR jump OR rally OR plunge OR tumble OR slump OR sink) when:1d',\n  '(\"raises guidance\" OR \"cuts guidance\" OR \"profit warning\" OR \"raises outlook\" OR \"lowers outlook\" OR \"cuts forecast\") when:1d',\n  '(takeover OR acquisition OR merger OR \"agrees to buy\" OR \"to acquire\") (billion OR bid) when:1d',\n  '(billion) (investment OR contract OR order OR partnership OR deal OR spending) (shares OR stock) when:1d',\n  '(upgrade OR downgrade OR \"price target\") (shares OR stock) analyst when:1d',\n  '(FTSE OR \"FTSE 100\") (shares OR stock) (rise OR fall OR jump OR slump) when:1d'\n];\nfor (const q of MARKET_QUERIES) {\n  try { headlines.push(...await googleNews(q)); } catch (e) { errors.push('Google News: ' + e.message); }\n  await sleep(700);\n}\ntry {\n  const raw = $('Finnhub market news').first().json.data;\n  for (const n of JSON.parse(raw || '[]')) headlines.push({ title: decode(n.headline), source: n.source || 'Finnhub', time: (n.datetime || 0) * 1000, url: n.url, tickers: String(n.related || '').split(',').filter(Boolean) });\n} catch (e) { errors.push('Finnhub: ' + e.message); }\n\n// SEC 8-K filings (US companies must file within days of a material event)\nconst SEC_ITEMS = {\n  '1.01': 'signed a material agreement', '1.02': 'ended a material agreement', '1.03': 'bankruptcy or receivership',\n  '2.01': 'completed an acquisition or sale', '2.02': 'published results', '2.05': 'announced restructuring or job cuts',\n  '2.06': 'reported a material impairment', '3.01': 'delisting notice', '4.02': 'past financial statements no longer reliable',\n  '5.02': 'director or senior officer change', '7.01': 'Regulation FD disclosure', '8.01': 'reported other material events'\n};\nconst sec = new Map(); // ticker -> [{ title, time, url }]\ntry {\n  const [atom, map] = await Promise.all([\n    this.helpers.httpRequest({ url: 'https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&count=100&output=atom', headers: SEC_UA, json: false, timeout: 30000 }),\n    this.helpers.httpRequest({ url: 'https://www.sec.gov/files/company_tickers.json', headers: SEC_UA, json: true, timeout: 30000 })\n  ]);\n  const tickerOf = new Map(Object.values(map).map(c => [String(c.cik_str), c.ticker]));\n  for (const e of String(atom).match(/<entry>[\\s\\S]*?<\\/entry>/g) || []) {\n    const cik = String(Number((e.match(/\\((\\d{10})\\)/) || [])[1] || 0));\n    const ticker = tickerOf.get(cik);\n    if (!ticker) continue;\n    const summary = decode((e.match(/<summary[^>]*>([\\s\\S]*?)<\\/summary>/) || ['', ''])[1]).replace(/<[^>]+>/g, ' ');\n    const items = [...summary.matchAll(/Item (\\d\\.\\d\\d)/g)].map(m => m[1]).filter(i => SEC_ITEMS[i]);\n    if (!items.length) continue;\n    const list = sec.get(ticker) || [];\n    list.push({ title: 'SEC 8-K filing: ' + items.map(i => SEC_ITEMS[i]).join('; '), source: 'SEC', time: Date.parse((e.match(/<updated>(.*?)<\\/updated>/) || [])[1]) || Date.now(), url: (e.match(/href=\"(.*?)\"/) || [])[1] });\n    sec.set(ticker, list);\n  }\n} catch (e) { errors.push('SEC: ' + e.message); }\n\n// ---------- 3. match headlines to companies ----------\nconst SUFFIX = /[,.]?\\s+(inc|incorporated|corp|corporation|co|company|ltd|limited|plc|p\\.l\\.c|group|holdings?|s\\.?a\\.?|se|ag|n\\.?v\\.?|the|class [a-z]|ordinary shares)\\.?$/i;\nconst shortName = name => {\n  let n = String(name).replace(/\\s*\\([^)]*\\)/g, '').trim();\n  for (let i = 0; i < 4 && SUFFIX.test(n); i++) n = n.replace(SUFFIX, '').trim();\n  return n || String(name);\n};\n// First words too common to identify a company on their own: these names need their first two words\nconst GENERIC = /^(the|american|america|first|new|national|general|united|international|global|great|royal|british|southern|northern|western|eastern|public|digital|state|real|london|marsh|universal|applied|advanced|texas|johnson|steel|energy|capital|health|union|standard|smith|williams|morgan|wells|home|best|dollar|lincoln|pacific|atlantic|central|world|old|west|east|north|south|life|church|ralph|carrier|global|electronic|intercontinental|consolidated|regency|hartford|principal|prudential|progressive|republic|discover|crown|baker|dominion|public|federal|coca|united|motorola|international|interactive|analog|micro|western|zebra|ford|news|fox|paramount|warner|dover|ventas|equity|essex|camden|norwegian|royal|carnival|las|wynn|ross|tractor|o|j|m)$/i;\n// Other names headlines use for these companies (matched case-sensitively)\nconst ALIASES = { GOOGL: ['Google'], GOOG: ['Google'], META: ['Facebook', 'Instagram'], 'BRK.B': ['Berkshire'], 'BRK.A': ['Berkshire'], AAPL: ['iPhone'], AZN: ['AstraZeneca'], ULVR: ['Unilever'], MCD: [\"McDonald's\", 'McDonalds'], MSTR: ['MicroStrategy'],\n  AMD: ['AMD'], IBM: ['IBM'], HPQ: ['HP Inc'], HPE: ['HPE'], T: ['AT&T'], GE: ['GE Aerospace'], BP: ['BP'], GSK: ['GSK'], JPM: ['JPMorgan'], KO: ['Coca-Cola'], PEP: ['PepsiCo'], NCLH: ['Norwegian Cruise'], WFC: ['Wells Fargo'], MS: ['Morgan Stanley'], TXN: ['Texas Instruments'], JNJ: ['J&J', 'Johnson & Johnson'] };\n// Names that are ordinary words: match only these exact phrases instead of the first word\nconst EXACT = { MSTR: ['MicroStrategy', 'Strategy Inc'], NEXT: ['Next plc'], ON: ['onsemi', 'ON Semiconductor'], 'J': ['Jacobs'], 'L': ['Loews'] };\nconst matchers = universe.map(c => {\n  const words = shortName(c.name).split(/\\s+/).filter(Boolean);\n  const key = words[0] && words[0].length >= 4 && !GENERIC.test(words[0]) ? words[0] : words.slice(0, 2).join(' ');\n  const names = (EXACT[c.ticker] || [key, ...(ALIASES[c.ticker] || [])]).filter(k => k.length >= 2);\n  c.search = EXACT[c.ticker] ? EXACT[c.ticker].map(n => '\"' + n + '\"').join(' OR ') : null;\n  // Case-sensitive: headlines capitalise company names, which avoids \"next\", \"target\", \"apple pie\"...\n  return { c, re: new RegExp('(^|[^A-Za-z])(' + names.map(escRe).join('|') + \")(?=$|[^A-Za-z]|'s)\") };\n});\nconst byTicker = new Map(universe.filter(c => c.country === 'United States').map(c => [c.ticker.replace('.', '-'), c]));\n\nconst news = new Map(); // symbol -> headlines\nconst addNews = (c, h) => { const l = news.get(c.symbol) || []; l.push(h); news.set(c.symbol, l); };\nconst fresh = headlines.filter(h => h.title && h.time >= cutoff && !seen.has(keyOf(h.title)));\nconst dedupTitles = new Set();\nfor (const h of fresh) {\n  const k = keyOf(h.title);\n  if (dedupTitles.has(k)) continue;\n  dedupTitles.add(k);\n  const hit = new Set();\n  for (const t of h.tickers || []) { const c = byTicker.get(t); if (c) hit.add(c); }\n  for (const m of matchers) if (m.re.test(h.title)) hit.add(m.c);\n  if (hit.size > 3) continue; // market round-ups naming lots of companies\n  for (const c of hit) addNews(c, h);\n}\nfor (const [ticker, list] of sec) {\n  const c = byTicker.get(ticker.replace('.', '-'));\n  if (c) for (const h of list) if (!seen.has(keyOf(h.title + h.url))) addNews(c, { ...h, key: keyOf(h.title + h.url) });\n}\n\n// ---------- 4. who goes to the model ----------\nconst DROP_OR_RISE = /\\b(surge|soar|jump|rally|rise|gain|plunge|tumble|slump|sink|fall|drop|slide|warn|guidance|outlook|forecast|takeover|acquire|acquisition|merger|bid|deal|contract|order|billion|investment|upgrade|downgrade|probe|lawsuit|fine|recall|ceo|job cuts|layoffs)\\b/i;\nconst picks = [];\nfor (const c of movers) picks.push({ c, kind: 'move', news: news.get(c.symbol) || [] });\nfor (const [symbol, list] of news) {\n  if (movers.some(m => m.symbol === symbol) || alertedToday.has(symbol)) continue; // one news alert per company per day\n  if (!list.some(h => h.source === 'SEC' || DROP_OR_RISE.test(h.title))) continue;\n  picks.push({ c: universe.find(u => u.symbol === symbol), kind: 'news', news: list });\n}\npicks.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'move' ? -1 : 1) || Math.abs(b.c.move_pct) - Math.abs(a.c.move_pct) || b.news.length - a.news.length);\nconst chosen = picks.slice(0, S.MAX_COMPANIES_PER_RUN);\n\n// Moves need their own headlines to explain them\nfor (const p of chosen.filter(p => p.kind === 'move')) {\n  const short = shortName(p.c.name);\n  const name = p.c.search || '\"' + (/\\s/.test(short) || short.length >= 5 ? short : p.c.name.replace(/\\s*\\([^)]*\\)/g, '')) + '\"';\n  const query = '(' + name + ') (shares OR stock) when:2d'; // \"Eaton\" alone finds football results\n  try { p.news.push(...(await googleNews(query)).filter(h => h.time >= Date.now() - 48 * 3600e3)); } catch (e) { errors.push('Google News ' + p.c.ticker + ': ' + e.message); }\n  await sleep(500);\n}\n\n// Trading 212: is it in the account's tradable list (matched by ISIN)?\nlet t212 = null;\nif (S.T212_ENABLED) try {\n  const list = JSON.parse($('Get T212 instruments').first().json.data);\n  if (Array.isArray(list)) { t212 = new Map(); for (const ins of list) if (ins.isin && ins.type === 'STOCK' && !t212.has(ins.isin)) t212.set(ins.isin, ins.ticker); }\n} catch (e) { t212 = null; }\n\nreturn chosen.map(p => {\n  const uniq = new Map();\n  for (const h of p.news) { const k = h.key || keyOf(h.title); if (!uniq.has(k)) uniq.set(k, { ...h, key: k }); }\n  const list = [...uniq.values()]\n    .sort((x, y) => (Number(DROP_OR_RISE.test(y.title)) - Number(DROP_OR_RISE.test(x.title))) || (y.time - x.time))\n    .slice(0, 8);\n  const t212Ticker = t212 && p.c.isin ? t212.get(p.c.isin) : undefined;\n  return { json: {\n    ...p.c, kind: p.kind,\n    headlines_text: list.map(h => '- ' + DateTime.fromMillis(h.time, { zone: 'Europe/London' }).toFormat('ccc d LLL HH:mm') + ' | ' + h.title + (h.source ? ' (' + h.source + ')' : '')).join('\\n').replace(/[{}]/g, ''),\n    headline_keys: list.map(h => h.key), // remembered once assessed, so the same story isn't assessed twice\n    sources: [...new Set(list.map(h => h.source).filter(Boolean))].slice(0, 3).join(', '),\n    t212: !S.T212_ENABLED ? 'off' : t212 === null ? 'unknown' : (t212Ticker ? 'yes' : 'no'),\n    t212_ticker: t212Ticker || '',\n    pick_errors: errors.join(' | ')\n  } };\n});\n"
+      }
+    },
+    {
+      "id": "fd835079-fffb-4fd3-a740-93bdc89ad54c",
+      "name": "Assess with AI",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        2016,
+        192
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.name }} ({{ $json.ticker }}, {{ $json.exchange }}) shares are {{ $json.move_pct >= 0 ? 'up' : 'down' }} {{ Math.abs($json.move_pct) }}% {{ ['market', 'post_market'].includes($json.session) ? 'today so far' : 'in their last trading session (their market has not opened yet today)' }}.\n\nRecent headlines (newest first):\n{{ $json.headlines_text || '(none found)' }}",
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "You screen news for a share-price awareness feed about large listed companies. You get one company, its share move today so far, and recent headlines.\n\nReply with ONE line of JSON and nothing else, in exactly this shape:\n{{\"material\": true, \"impact\": \"high\", \"direction\": \"up\", \"event\": \"contract\", \"line\": \"Nvidia rises after agreeing multi-billion AI chip supply deal with Oracle\"}}\n\nFields:\n- line: at most 20 words in the style of Trading 212's mover alerts, e.g. \"McDonald's falls after announcing $8bn spending plan\". Start with the company's everyday short name, then a verb (rises, jumps, surges, falls, slides, sinks, wins, agrees, warns, cuts), then the reason. No ticker, no percentage, no emoji, no quotes, no full stop. If the share has moved a lot today, the verb must match the direction of the move.\n- material: true only when a headline is specifically about THIS company and is the kind of news that moves its shares: results or guidance that surprise, profit warnings, big contracts, orders or partnerships, takeovers and mergers, major investment or spending plans, regulator or court decisions, large job cuts, CEO or CFO departures, major analyst rating changes, recalls or safety problems. Otherwise false.\n- Not material: general market reports, \"stocks to watch\" lists, opinion and analysis pieces, routine dividends or meetings, minor product news, price-only articles, or headlines that only mention the company in passing.\n- impact: \"high\" if it is likely to move the shares 5% or more (or already has), \"medium\" if it could move them noticeably, \"low\" if minor.\n- direction: the likely effect on THIS company's shares: \"up\", \"down\" or \"unclear\".\n- event: two or three words, e.g. \"results\", \"guidance cut\", \"takeover bid\", \"contract\", \"spending plan\", \"analyst downgrade\", \"CEO exit\".\n\nUse only facts in the headlines. Never guess or add facts. If the headlines do not explain the company's share move or contain no material news about it, set \"material\": false and \"line\": \"NO_CLEAR_NEWS\".\n"
+            }
+          ]
+        },
+        "batching": {
+          "batchSize": 1
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "302d3419-2057-4e48-b3b1-eebf92c42205",
+      "name": "Ollama model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        2016,
+        400
+      ],
+      "parameters": {
+        "model": "gemma4:26b",
+        "options": {}
+      },
+      "credentials": {
+        "ollamaApi": {
+          "id": "",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "id": "189d100f-00f4-4174-8025-d9603a3e9d34",
+      "name": "Decide and build message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        192
+      ],
+      "parameters": {
+        "jsCode": "// Turns the model's verdicts into: one Telegram message for now (big moves + high-impact news),\n// rows to log (medium-impact news waits for the evening digest), and the headlines to remember as assessed.\nconst S = $('Settings').first().json;\nconst picks = $('Pick what to check').all().map(i => i.json);\nconst answers = $input.all().map(i => i.json);\nconst NO_NEWS = 'No clear news, possibly a sector or market-wide move';\nconst esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst pct = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';\n\n// The model should return one line of JSON; be forgiving about code fences and stray text\nconst parse = text => {\n  const t = String(text || '').replace(/<think>[\\s\\S]*?<\\/think>/gi, '');\n  const m = t.match(/\\{[\\s\\S]*\\}/);\n  try { return m ? JSON.parse(m[0]) : {}; } catch (e) { return {}; }\n};\nconst cleanLine = l => String(l || '').replace(/^[\"'*_`\\s]+|[\"'*_`.\\s]+$/g, '').split(/\\s+/).slice(0, 25).join(' ');\nconst isa = s => s.t212 === 'off' ? '' : s.t212 === 'yes' ? '✅ on Trading 212' : s.t212 === 'no' ? '❌ not on Trading 212' : '❔ Trading 212 check failed';\nconst arrow = d => d === 'up' ? 'likely ↑' : d === 'down' ? 'likely ↓' : '';\n\nconst now = $now.setZone('Europe/London');\nconst instant = [];\nconst rows = [];\nconst seen = [];\npicks.forEach((s, i) => {\n  const a = parse(answers[i] && answers[i].text);\n  let line = cleanLine(a.line);\n  const material = a.material === true || a.material === 'true';\n  const impact = ['high', 'medium', 'low'].includes(a.impact) ? a.impact : 'low';\n  const direction = ['up', 'down'].includes(a.direction) ? a.direction : 'unclear';\n  for (const k of s.headline_keys || []) seen.push({ key: k, symbol: s.symbol });\n\n  let delivered = null;\n  if (s.kind === 'move') {\n    if (!line || /NO_CLEAR_NEWS/i.test(line)) line = NO_NEWS;\n    delivered = 'instant';\n  } else if (material && line && !/NO_CLEAR_NEWS/i.test(line)) {\n    delivered = impact === 'high' ? 'instant' : impact === 'medium' ? 'digest_pending' : null;\n  }\n  if (!delivered) return;\n\n  const indexes = (s.indexes || []).join(' · ');\n  if (delivered === 'instant') {\n    const up = s.move_pct > 0;\n    const major = Math.abs(s.move_pct) >= S.MAJOR_MOVE_PCT;\n    const details = [esc(String(s.name).replace(/\\s+Class [A-Z]\\b.*$/i, '')), esc(indexes), isa(s)];\n    let head;\n    if (s.kind === 'move') {\n      head = (up ? (major ? '🚀' : '📈') : (major ? '🔻' : '📉')) + ' <b>' + esc(s.ticker) + ' ' + pct(s.move_pct) + '</b> — ' + esc(line);\n      if (s.further_from) details.push('was ' + pct(s.further_from) + ' at last alert');\n    } else {\n      const when = s.session === 'market' || s.session === 'post_market' ? 'today' : 'last session'; // market not open yet\n      head = '📰 <b>' + esc(s.ticker) + '</b> <i>(' + pct(s.move_pct) + ' ' + when + ')</i> — ' + esc(line);\n      details.splice(2, 0, [esc(a.event || ''), arrow(direction)].filter(Boolean).join(', '));\n    }\n    instant.push({ text: head + '\\n' + details.filter(Boolean).join(' · '), order: s.kind === 'move' ? Math.abs(s.move_pct) + 100 : 50 });\n  }\n  rows.push({\n    alert_date: now.toISODate(), alerted_at: now.toISO(), kind: s.kind, symbol: s.symbol, ticker: s.ticker, name: s.name,\n    exchange: s.exchange, country: s.country, isin: s.isin, currency: s.currency, indexes,\n    move_pct: s.move_pct, price_at_alert: s.price, market_cap_usd_bn: s.market_cap_usd_bn,\n    why: line, event: a.event || '', direction, impact: s.kind === 'move' ? (material ? impact : '') : impact,\n    sources: s.sources || '', delivered, t212_tradable: s.t212, t212_ticker: s.t212_ticker\n  });\n});\nif (!rows.length && !seen.length) return [];\n\n// One message, biggest moves first; Telegram's limit is 4096 characters\ninstant.sort((a, b) => b.order - a.order);\nconst header = '<b>Market movers · ' + now.toFormat('ccc d LLL, HH:mm') + '</b>';\nconst build = shown => {\n  const parts = [header, ...instant.slice(0, shown).map(x => x.text)];\n  const more = instant.length - shown;\n  if (more > 0) parts.push('+' + more + ' more (not shown).');\n  return parts.join('\\n\\n');\n};\nlet shown = Math.min(instant.length, S.MAX_PER_MESSAGE);\nlet text = instant.length ? build(shown) : '';\nwhile (text.length > 4000 && shown > 1) text = build(--shown);\n\nreturn [{ json: {\n  chatId: S.TELEGRAM_CHAT_ID, text, rows, seen,\n  live: $execution.mode === 'production' || S.SEND_ON_MANUAL_RUN === true // editor/MCP test runs report 'test'\n} }];\n"
+      }
+    },
+    {
+      "id": "d725a7a6-14c9-4b3f-bf59-4c6584ecfb37",
+      "name": "Scheduled run?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2464,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "is-live",
+              "leftValue": "={{ $json.live }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "51b3161d-12f7-4492-b926-1a3b4fd5c62a",
+      "name": "Message to send now",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Only when something needs sending straight away\nconst b = $('Decide and build message').first().json;\nreturn b.text ? [{ json: { chatId: b.chatId, text: b.text } }] : [];\n"
+      }
+    },
+    {
+      "id": "9ed92483-41b9-4db9-861e-2a76350b27c8",
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2912,
+        0
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true,
+          "parse_mode": "HTML"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "webhookId": "877eee47-e9bd-4e36-8443-811e49da01c1",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "id": "51003197-1f87-4c2e-8709-eeeac286e491",
+      "name": "One row per alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        192
+      ],
+      "parameters": {
+        "jsCode": "// Everything alerted this run, sent now or held for the evening digest\nreturn $('Decide and build message').first().json.rows.map(r => ({ json: r }));\n"
+      }
+    },
+    {
+      "id": "26286646-4963-4d51-a9ca-81dabbec7a8e",
+      "name": "Log alerts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2912,
+        192
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_alerts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "alert_date": "={{ $json.alert_date }}",
+            "alerted_at": "={{ $json.alerted_at }}",
+            "kind": "={{ $json.kind }}",
+            "symbol": "={{ $json.symbol }}",
+            "ticker": "={{ $json.ticker }}",
+            "name": "={{ $json.name }}",
+            "exchange": "={{ $json.exchange }}",
+            "country": "={{ $json.country }}",
+            "isin": "={{ $json.isin }}",
+            "currency": "={{ $json.currency }}",
+            "indexes": "={{ $json.indexes }}",
+            "move_pct": "={{ $json.move_pct }}",
+            "price_at_alert": "={{ $json.price_at_alert }}",
+            "market_cap_usd_bn": "={{ $json.market_cap_usd_bn }}",
+            "why": "={{ $json.why }}",
+            "event": "={{ $json.event }}",
+            "direction": "={{ $json.direction }}",
+            "impact": "={{ $json.impact }}",
+            "sources": "={{ $json.sources }}",
+            "delivered": "={{ $json.delivered }}",
+            "t212_tradable": "={{ $json.t212_tradable }}",
+            "t212_ticker": "={{ $json.t212_ticker }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "alert_date",
+              "displayName": "alert_date",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "alerted_at",
+              "displayName": "alerted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "kind",
+              "displayName": "kind",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "symbol",
+              "displayName": "symbol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ticker",
+              "displayName": "ticker",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "name",
+              "displayName": "name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "exchange",
+              "displayName": "exchange",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "country",
+              "displayName": "country",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "isin",
+              "displayName": "isin",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "indexes",
+              "displayName": "indexes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "move_pct",
+              "displayName": "move_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price_at_alert",
+              "displayName": "price_at_alert",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "market_cap_usd_bn",
+              "displayName": "market_cap_usd_bn",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "why",
+              "displayName": "why",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "event",
+              "displayName": "event",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "direction",
+              "displayName": "direction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "impact",
+              "displayName": "impact",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sources",
+              "displayName": "sources",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "delivered",
+              "displayName": "delivered",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "t212_tradable",
+              "displayName": "t212_tradable",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "t212_ticker",
+              "displayName": "t212_ticker",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      }
+    },
+    {
+      "id": "332009fe-7ef1-4f73-bdea-6ee9d3219362",
+      "name": "Headlines assessed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2688,
+        384
+      ],
+      "parameters": {
+        "jsCode": "// Remember every headline the model has looked at, so the same story isn't assessed again\nconst at = $now.toISO();\nreturn $('Decide and build message').first().json.seen.map(s => ({ json: { ...s, seen_at: at } }));\n"
+      }
+    },
+    {
+      "id": "6f1324cd-abbd-438d-af7e-a06a2e256629",
+      "name": "Remember headlines",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2912,
+        384
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_seen"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "key": "={{ $json.key }}",
+            "symbol": "={{ $json.symbol }}",
+            "seen_at": "={{ $json.seen_at }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "key",
+              "displayName": "key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "symbol",
+              "displayName": "symbol",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "seen_at",
+              "displayName": "seen_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      }
+    },
+    {
+      "id": "780849d3-3ca6-4581-a7a4-689df7543c01",
+      "name": "Sundays 19:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        704
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 19 * * 0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9e3a03b6-4b50-442f-a0c9-4b91203a25f3",
+      "name": "Alerts without a 3-month price",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        704
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_alerts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "price_3m",
+              "condition": "isEmpty"
+            }
+          ]
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "bb5156d8-4776-42fc-8660-efe731dbc51b",
+      "name": "Work out follow-up prices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        704
+      ],
+      "parameters": {
+        "jsCode": "// Scorecard: for alerts that are now 1 week / 1 month / 3 months old and have no follow-up price yet,\n// record the latest close (TradingView) and the % return since the alert price. This runs on Sundays,\n// so the price is Friday's close: \"1 week\" is 7-13 days after the alert. The *_on columns say when it was taken.\nconst MILESTONES = [['1w', 7], ['1m', 30], ['3m', 91]];\nconst sleep = ms => new Promise(r => setTimeout(r, ms));\nconst now = DateTime.now().setZone('Europe/London');\nconst empty = v => v === null || v === undefined || v === '';\n\nconst due = [];\nfor (const r of $input.all().map(i => i.json)) {\n  if (!r.symbol || !r.alerted_at || !Number(r.price_at_alert)) continue;\n  const alerted = DateTime.fromISO(new Date(r.alerted_at).toISOString());\n  const age = now.diff(alerted, 'days').days;\n  const need = MILESTONES.filter(([k, days]) => age >= days && empty(r['price_' + k]));\n  if (need.length) due.push({ r, need });\n}\nif (!due.length) return [];\n\n// Latest close for every symbol that needs one, 200 symbols per request\nconst symbols = [...new Set(due.map(x => x.r.symbol))];\nconst close = {};\nfor (let i = 0; i < symbols.length; i += 200) {\n  let res;\n  for (let attempt = 1; attempt <= 3 && !res; attempt++) {\n    try {\n      res = await this.helpers.httpRequest({\n        method: 'POST', url: 'https://scanner.tradingview.com/global/scan', json: true, timeout: 60000,\n        headers: { 'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json' },\n        body: { symbols: { tickers: symbols.slice(i, i + 200) }, columns: ['close'] }\n      });\n    } catch (e) { if (attempt === 3) throw new Error('TradingView price lookup failed 3 times: ' + e.message); await sleep(attempt * 10000); }\n  }\n  for (const row of res.data || []) if (typeof row.d[0] === 'number') close[row.s] = row.d[0];\n}\n\nconst today = now.toISODate();\nreturn due.filter(x => close[x.r.symbol] !== undefined).map(({ r, need }) => {\n  const upd = { id: r.id };\n  for (const [k] of MILESTONES) {\n    upd['price_' + k] = empty(r['price_' + k]) ? null : r['price_' + k];\n    upd['price_' + k + '_on'] = empty(r['price_' + k + '_on']) ? null : r['price_' + k + '_on'];\n    upd['return_' + k + '_pct'] = empty(r['return_' + k + '_pct']) ? null : r['return_' + k + '_pct'];\n  }\n  const p = close[r.symbol];\n  for (const [k] of need) {\n    upd['price_' + k] = p;\n    upd['price_' + k + '_on'] = today;\n    upd['return_' + k + '_pct'] = Math.round((p / Number(r.price_at_alert) - 1) * 10000) / 100;\n  }\n  return { json: upd };\n});\n"
+      }
+    },
+    {
+      "id": "2a95816b-984e-4497-873a-040260286462",
+      "name": "Save follow-up prices",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        704
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_alerts"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "price_1w": "={{ $json.price_1w }}",
+            "price_1w_on": "={{ $json.price_1w_on }}",
+            "return_1w_pct": "={{ $json.return_1w_pct }}",
+            "price_1m": "={{ $json.price_1m }}",
+            "price_1m_on": "={{ $json.price_1m_on }}",
+            "return_1m_pct": "={{ $json.return_1m_pct }}",
+            "price_3m": "={{ $json.price_3m }}",
+            "price_3m_on": "={{ $json.price_3m_on }}",
+            "return_3m_pct": "={{ $json.return_3m_pct }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "price_1w",
+              "displayName": "price_1w",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price_1w_on",
+              "displayName": "price_1w_on",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "return_1w_pct",
+              "displayName": "return_1w_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price_1m",
+              "displayName": "price_1m",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price_1m_on",
+              "displayName": "price_1m_on",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "return_1m_pct",
+              "displayName": "return_1m_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price_3m",
+              "displayName": "price_3m",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "price_3m_on",
+              "displayName": "price_3m_on",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "return_3m_pct",
+              "displayName": "return_3m_pct",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        }
+      }
+    },
+    {
+      "id": "152e298d-268f-490f-9e11-aa5c1aaab905",
+      "name": "Forget headlines older than a week",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        896
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "deleteRows",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "",
+          "cachedResultName": "market_movers_seen"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "seen_at",
+              "condition": "lt",
+              "keyValue": "={{ $now.minus({ days: 7 }).toISO() }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "11ea9554-2cc4-42c4-8504-7f811541d728",
+      "name": "On Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        1104
+      ],
+      "parameters": {}
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_TELEGRAM_CHAT_ID",
+        "text": "=⚠️ Market Movers failed\nStep: {{ $json.execution.lastNodeExecuted }}\nError: {{ $json.execution.error.message }}\n{{ $json.execution.url }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Tell me it failed",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        1104
+      ],
+      "webhookId": "be2423cc-157c-4ff8-9223-fcfec2962050",
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "Telegram account"
+        }
+      },
+      "id": "20fc5452-dfba-45ee-adf0-8a58ce5d61a7"
+    }
+  ],
+  "connections": {
+    "Every 30 min, weekdays 07:00-21:30": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Digest run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evening digest 21:40": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Digest run?": {
+      "main": [
+        [
+          {
+            "node": "Today's digest items",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load universe",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Today's digest items": {
+      "main": [
+        [
+          {
+            "node": "Build digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build digest": {
+      "main": [
+        [
+          {
+            "node": "Scheduled digest?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scheduled digest?": {
+      "main": [
+        [
+          {
+            "node": "Send digest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load universe": {
+      "main": [
+        [
+          {
+            "node": "Load recent alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load recent alerts": {
+      "main": [
+        [
+          {
+            "node": "Load seen headlines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load seen headlines": {
+      "main": [
+        [
+          {
+            "node": "Finnhub market news",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finnhub market news": {
+      "main": [
+        [
+          {
+            "node": "Get T212 instruments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get T212 instruments": {
+      "main": [
+        [
+          {
+            "node": "Pick what to check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick what to check": {
+      "main": [
+        [
+          {
+            "node": "Assess with AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess with AI": {
+      "main": [
+        [
+          {
+            "node": "Decide and build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Assess with AI",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide and build message": {
+      "main": [
+        [
+          {
+            "node": "Scheduled run?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scheduled run?": {
+      "main": [
+        [
+          {
+            "node": "Message to send now",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "One row per alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Headlines assessed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message to send now": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One row per alert": {
+      "main": [
+        [
+          {
+            "node": "Log alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Headlines assessed": {
+      "main": [
+        [
+          {
+            "node": "Remember headlines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sundays 19:00": {
+      "main": [
+        [
+          {
+            "node": "Alerts without a 3-month price",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Forget headlines older than a week",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerts without a 3-month price": {
+      "main": [
+        [
+          {
+            "node": "Work out follow-up prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Work out follow-up prices": {
+      "main": [
+        [
+          {
+            "node": "Save follow-up prices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "On Error": {
+      "main": [
+        [
+          {
+            "node": "Tell me it failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London",
+    "executionTimeout": 1800
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
